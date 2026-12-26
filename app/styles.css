@@ -67,6 +67,8 @@ dialog:has(.row){padding-bottom:0}.row .danger{margin-right:auto;padding-inline:
 #picker-remember{display:flex;align-items:center;gap:12px;min-height:44px}
 #item-name{font-weight:700;font-size:max(16px,1.15em)}
 .lot{display:grid;grid-template-columns:1fr auto;gap:8px 12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}.lot input{width:auto;justify-self:start}.lot small{align-self:center;justify-self:end}
+.choice{text-align:left;padding:12px 16px}.choice b,.choice span{display:block}.choice span{font-weight:400;font-size:calc(15px*var(--ui))}
+.bullets{list-style:disc;padding-left:1.3em}
 #finish-places{display:grid;gap:8px}.assign{display:grid;grid-template-columns:1fr minmax(38%,auto);gap:12px;align-items:center}
 #place-list li{grid-template-columns:1fr auto auto auto;gap:6px}#place-list .icon{border:1px solid var(--line)}#place-list button:disabled{opacity:.35}
 summary{cursor:pointer;padding:8px 0}details p{padding-bottom:8px}a{color:inherit}

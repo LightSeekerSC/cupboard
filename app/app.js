@@ -1,10 +1,11 @@
-import { Model, day, daysBetween, readBackup } from './model.js';
+import { Model, day, daysBetween } from './model.js';
+import { readBackup, combine } from './merge.js';
 import { readAll, write, replaceAll } from './db.js';
 import { normalize, inStore } from './codes.js';
 import { lookup } from './lookup.js';
 import { Scanner } from './scanner.js';
 
-const APP = 1; // must match VERSION in sw.js; bump both on every change
+const APP = 2; // must match VERSION in sw.js; bump both on every change
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const { data, aria, ...rest } = props, e = Object.assign(document.createElement(tag), rest); Object.assign(e.dataset, data); for (const k in aria) e.setAttribute(`aria-${k}`, aria[k]); e.append(...kids.filter((k) => k != null && k !== false)); return e; };
 // All GitHub Pages apps of one person share this storage, so every key carries the app's name.
@@ -13,7 +14,9 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // ---------- saving ----------
 const others = 'BroadcastChannel' in self ? new BroadcastChannel('cupboard') : null;
-const model = new Model(async (changes) => { await write(changes); others?.postMessage('changed'); });
+const model = new Model(async (changes) => { await write(changes); others?.postMessage('changed'); }, saved.get('phone') ?? newPhone());
+/** A name for this phone's own counts. It gets a new one whenever its list is replaced, because counts under the old name may not match any more. */
+function newPhone() { const id = crypto.randomUUID().slice(0, 8); saved.set('phone', id); return id; }
 const failed = (e) => { console.error(e); notice('This change could not be saved. Your phone may be out of space.'); };
 /** Makes a change, saves it, and redraws. With words, it also offers to undo it. */
 function change(done, words) {
@@ -104,7 +107,7 @@ function pickForCart(id) {
 
 function drawCupboard() {
   const query = $('search').value.trim(), places = model.placeList();
-  if (only !== undefined && only !== null && !model.places.has(only)) only = undefined;
+  if (only !== undefined && only !== null && !model.placeName(only)) only = undefined;
   const everything = model.shelves(), loose = everything.some((s) => s.place === null);
   if (only === null && !loose) only = undefined;
   const chip = (text, place) => el('button', { type: 'button', textContent: text, onclick: () => { only = place; draw(); }, data: { k: `show ${text}` }, aria: { pressed: only === place } });
@@ -120,8 +123,8 @@ function drawCupboard() {
   const empty = !shelves.length && !gone.length, [h, p] = $('cupboard-empty').children;
   $('cupboard-empty').hidden = !empty;
   if (!empty) return;
-  h.textContent = !model.lots.size ? 'Nothing in the cupboard yet' : query ? 'Nothing matches' : `Nothing in ${at(only)}`;
-  p.textContent = !model.lots.size ? 'Scan things into your cart, then tap Done shopping to put them here.' : query ? 'Check the spelling, or search for fewer letters.' : 'Things you put here will show up with the date you bought them.';
+  h.textContent = !model.inStock().length ? 'Nothing in the cupboard yet' : query ? 'Nothing matches' : `Nothing in ${at(only)}`;
+  p.textContent = !model.inStock().length ? 'Scan things into your cart, then tap Done shopping to put them here.' : query ? 'Check the spelling, or search for fewer letters.' : 'Things you put here will show up with the date you bought them.';
 }
 function takeOut(p, place) {
   const act = model.takeOut(p.id, place), lot = act.value;
@@ -214,7 +217,7 @@ function openTyped(mode) {
   const add = mode === 'add';
   $('typed').dataset.mode = mode;
   $('typed-title').textContent = add ? 'Add without scanning' : 'Take out without scanning'; $('typed-label').textContent = 'Name, or the number under the barcode'; $('typed-ok').textContent = add ? 'Add to cart' : 'Take out';
-  $('known').replaceChildren(...[...new Set([...model.products.values()].filter((p) => p.name && (add || model.stock(p.id).length)).map((p) => p.name))].sort().map((n) => new Option(n)));
+  $('known').replaceChildren(...[...new Set(model.known().filter((p) => p.name && (add || model.stock(p.id).length)).map((p) => p.name))].sort().map((n) => new Option(n)));
   $('typed-text').value = ''; $('typed-error').hidden = true; show('typed'); $('typed-text').focus();
 }
 $('typed').firstElementChild.onsubmit = (e) => {
@@ -228,7 +231,7 @@ $('typed').firstElementChild.onsubmit = (e) => {
     if (mode === 'add') id = product(code).id; else id = code;
   } else if (mode === 'add') id = model.named(text).id;
   else {
-    const hits = [...model.products.values()].filter((p) => model.stock(p.id).length && model.matches(p, text)), exact = hits.filter((p) => p.name.toLowerCase() === text.toLowerCase());
+    const hits = model.known().filter((p) => model.stock(p.id).length && model.matches(p, text)), exact = hits.filter((p) => p.name.toLowerCase() === text.toLowerCase());
     if ((exact.length || hits.length) > 1 && exact.length !== 1) return wrong('More than one thing matches. Type more of the name.');
     id = (exact[0] ?? hits[0])?.id;
   }
@@ -246,7 +249,7 @@ const scanner = new Scanner($('video'), $('frame'), (code) => {
   handle(mode === 'add' ? product(code).id : code, mode);
 });
 /** The product for a barcode, asking the database about new ones. */
-function product(code) { const isNew = !model.products.has(code), p = model.scanned(code, inStore(code) ? 'none' : 'wait'); if (isNew) lookUpNames(); return p; }
+function product(code) { const isNew = !model.product(code), p = model.scanned(code, inStore(code) ? 'none' : 'wait'); if (isNew) lookUpNames(); return p; }
 function handle(id, mode) {
   keepName();
   if (mode === 'add') { result = { id, mode }; change(model.addToCart(id)); signal(true); }
@@ -317,14 +320,14 @@ async function lookUpNames() {
   if (looking || !navigator.onLine) return;
   looking = true; clearTimeout(retry);
   const tried = new Set(); let misses = 0; // newest first; one that fails must not hold up the rest
-  for (let p; misses < 3 && (p = [...model.products.values()].reverse().find((q) => q.lookup === 'wait' && !tried.has(q.id)));) {
+  for (let p; misses < 3 && (p = model.known().reverse().find((q) => q.lookup === 'wait' && !tried.has(q.id)));) {
     tried.add(p.id);
     try { const found = await lookup(p.code); noAnswer.delete(p.id); misses = 0; model.described(p.id, found).saved?.catch(failed); }
     catch (e) { console.warn(e); noAnswer.add(p.id); misses++; }
     draw();
   }
   looking = false;
-  if ([...model.products.values()].some((p) => p.lookup === 'wait')) retry = setTimeout(lookUpNames, 30000); // no signal between the shelves, or the database is busy
+  if (model.known().some((p) => p.lookup === 'wait')) retry = setTimeout(lookUpNames, 30000); // no signal between the shelves, or the database is busy
 }
 addEventListener('online', () => { lookUpNames(); draw(); }); addEventListener('offline', draw);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { lookUpNames(); draw(); } }); // ages change overnight
@@ -339,22 +342,59 @@ function textSize(step = 0) {
 }
 $('text-size').lastElementChild.children[0].onclick = () => textSize(-1); $('text-size').lastElementChild.children[2].onclick = () => textSize(1); textSize();
 $('beep').checked = saved.get('beep') !== 'off'; $('beep').onchange = () => saved.set('beep', $('beep').checked ? 'on' : 'off');
-$('open-settings').onclick = () => { offerUpdate(); show('settings'); };
-$('backup').onclick = async () => {
-  const file = new File([JSON.stringify({ app: 'cupboard', version: 1, saved: new Date().toISOString(), data: model.dump() }, null, 1)], `cupboard-${day()}.json`, { type: 'application/json' });
-  const url = URL.createObjectURL(file); el('a', { href: url, download: file.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-  toast('Backup saved to your downloads');
-};
+$('open-settings').onclick = () => { offerUpdate(); $('send').hidden = !canSend(); show('settings'); };
+// ---------- moving and sharing the list ----------
+const listFile = (type) => new File([JSON.stringify({ app: 'cupboard', version: 2, saved: new Date().toISOString(), data: model.dump() })], `cupboard-${day()}.${type === 'text/plain' ? 'txt' : 'json'}`, { type });
+/** Phones only pass some kinds of file between apps, and plain text is always one of them. */
+const canSend = () => { try { return !!navigator.canShare?.({ files: [listFile('text/plain')] }); } catch { return false; } };
+async function sendList() { try { await navigator.share({ files: [listFile('text/plain')] }); } catch (e) { if (e.name !== 'AbortError') { console.warn(e); saveList(); } } }
+function saveList() {
+  const file = listFile('application/json'), url = URL.createObjectURL(file);
+  el('a', { href: url, download: file.name }).click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast('Saved to your downloads');
+}
+$('send').onclick = sendList; $('backup').onclick = saveList;
 $('restore').onclick = () => $('restore-file').click();
+/** Puts another list in the place of this one, all at once. */
+async function swap(to) { await replaceAll(to); model.load(to); model.phone = newPhone(); others?.postMessage('changed'); draw(); lookUpNames(); }
+const pieces = (lots) => lots.reduce((n, l) => n + l.qty, 0);
 $('restore-file').onchange = async () => {
   const [file] = $('restore-file').files; $('restore-file').value = '';
   if (!file) return;
-  let data; try { data = readBackup(await file.text()); } catch { return toast('That file isn’t a Cupboard backup'); }
-  const before = model.dump(), swap = async (to) => { await replaceAll(to); model.load(to); others?.postMessage('changed'); draw(); };
-  try { await swap(data); } catch (e) { return failed(e); }
-  // Undo here swaps everything back, so it goes around the usual one-change undo.
-  toast(`Restored ${plural(model.lots.size + model.cart.size, 'entry', 'entries')}. This replaced what was here.`, () => { swap(before).catch(failed); return {}; });
+  let theirs; try { theirs = readBackup(await file.text()); } catch (e) { console.warn(e); return toast('That file isn’t a Cupboard list, or it is damaged'); }
+  askHow(theirs);
 };
+const step = (heading, ...kids) => { $('incoming-title').textContent = heading; $('incoming-body').replaceChildren(...kids.filter(Boolean)); show('incoming'); $('incoming').scrollTop = 0; };
+const choice = (name, text, main, onclick) => el('button', { type: 'button', className: main ? 'choice main' : 'choice wide', onclick }, el('b', { textContent: name }), el('span', { textContent: text }));
+const closing = (text) => el('button', { type: 'button', className: 'plain', textContent: text, onclick: () => $('incoming').close() });
+function askHow({ data, saved: when }) {
+  const mine = pieces(model.inStock()), count = pieces(data.lots), cart = pieces(data.cart), fresh = !mine && !model.cart.size;
+  const time = Number.isNaN(Date.parse(when)) ? '' : `, saved ${new Date(when).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  const merge = choice('Merge the two lists', 'For two people sharing one cupboard. Keeps what either of you added, and removes what either of you took out.', !fresh, () => tryMerge(data));
+  const replace = choice('Replace this phone’s list', fresh ? 'For moving to a new phone. This phone’s list is empty, so nothing is lost.' : 'For moving to a new phone, or going back to a backup. Everything on this phone now is erased.', fresh, async () => {
+    const before = model.dump();
+    try { await swap(data); } catch (e) { $('incoming').close(); return failed(e); }
+    finished('List replaced', `This phone now has ${plural(pieces(model.inStock()), 'item')} in the cupboard and ${plural(model.cartCount(), 'item')} in the cart.`, before);
+  });
+  step('What should happen with this list?', el('p', { textContent: `The file has ${plural(count, 'item')} in the cupboard${cart ? ` and ${cart} in the cart` : ''}${time}. This phone has ${plural(mine, 'item')}.` }), ...(fresh ? [replace, merge] : [merge, replace]), closing('Cancel'));
+}
+async function tryMerge(theirs, twins) {
+  const before = model.dump(), done = combine(before, theirs, twins);
+  if (done.twins.length && !twins) {
+    const names = done.twins.slice(0, 8).map((t) => el('li', { textContent: `${t.name || 'Unknown item'}, ${date(t.date)}` }));
+    if (done.twins.length > 8) names.push(el('li', { textContent: `and ${done.twins.length - 8} more` }));
+    return step('Are these the same things?', el('p', { textContent: 'Each phone added these on its own, with the same date:' }), el('ul', { className: 'bullets' }, ...names),
+      choice('Yes, count them once', 'You both scanned the same groceries.', true, () => tryMerge(theirs, 'once')), choice('No, add them up', 'You each bought some.', false, () => tryMerge(theirs, 'add')), closing('Cancel'));
+  }
+  try { await swap(done.data); } catch (e) { $('incoming').close(); return failed(e); }
+  const { added, removed } = done, what = [added && `${plural(added, 'item')} added`, removed && `${plural(removed, 'item')} taken out`].filter(Boolean).join(' and ');
+  finished('Lists merged', `${what ? `${what} on this phone` : 'This phone already had everything'}. The cart stays as it was, because a cart isn’t shared.`, before, true);
+}
+function finished(heading, text, before, merged) {
+  step(heading, el('p', { textContent: text }), merged && el('p', { textContent: 'To make the other phone match, send this list back and choose Merge there too.' }),
+    merged && el('button', { type: 'button', className: 'main', textContent: canSend() ? 'Send this list back' : 'Save this list as a file', onclick: () => canSend() ? sendList() : saveList() }),
+    el('button', { type: 'button', className: 'wide', textContent: 'Undo', onclick: async () => { try { await swap(before); $('incoming').close(); toast('This phone’s list is back as it was'); } catch (e) { failed(e); } } }), el('button', { type: 'button', className: merged ? 'plain' : 'main', textContent: 'Done', onclick: () => { $('incoming').close(); $('settings').close(); } }));
+}
 
 // ---------- installing ----------
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

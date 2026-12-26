@@ -113,15 +113,21 @@
   <div class="field"><b>Places</b><button id="open-places" type="button" class="wide">Edit places</button></div>
   <div id="text-size" class="field" role="group" aria-label="Text size"><b>Text size</b><div class="qty"><button type="button" aria-label="Smaller text">A−</button><output></output><button type="button" aria-label="Larger text">A+</button></div></div>
   <label class="field" for="beep"><b>Beep when something is scanned</b><input id="beep" type="checkbox"></label>
-  <h3>Backup</h3>
-  <p class="fine">Your cart and cupboard are kept only on this device. Save a backup now and then, or to move to a new phone.</p>
-  <div class="inline"><button id="backup" type="button" class="wide">Save backup</button><button id="restore" type="button" class="wide">Restore backup</button></div>
-  <input id="restore-file" type="file" accept=".json,application/json" hidden>
+  <h3>Move or share your list</h3>
+  <p class="fine">Your list is kept only on this phone. Send it to a new phone or to someone you share a cupboard with, or save it as a backup. Opening a list lets you merge it with this one or replace this one.</p>
+  <button id="send" type="button" class="wide">Send my list</button>
+  <div class="inline"><button id="backup" type="button" class="wide">Save as a file</button><button id="restore" type="button" class="wide">Open a list</button></div>
+  <input id="restore-file" type="file" hidden>
   <details class="fine"><summary>Credits and privacy</summary>
     <p>Names of new products come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, a free database anyone can add to (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License</a>). Only the barcode number is sent there. The camera picture never leaves this device.</p>
     <p>Barcode reader: <a href="https://github.com/Sec-ant/zxing-wasm" target="_blank" rel="noopener">zxing-wasm</a>, MIT, and <a href="https://github.com/zxing-cpp/zxing-cpp" target="_blank" rel="noopener">zxing-cpp</a>, Apache 2.0. Typeface: <a href="https://github.com/googlefonts/atkinson-hyperlegible-next" target="_blank" rel="noopener">Atkinson Hyperlegible Next</a>, SIL Open Font License. <a href="licenses.txt" target="_blank">Full license texts</a></p>
   </details>
   <div class="row"><button type="button" class="main" data-close>Done</button></div>
+</div></dialog>
+
+<dialog id="incoming"><div class="sheet">
+  <h2 id="incoming-title"></h2>
+  <div id="incoming-body" class="sheet"></div>
 </div></dialog>
 
 <dialog id="install-help"><div class="sheet">

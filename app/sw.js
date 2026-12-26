@@ -1,6 +1,6 @@
 // Makes the app open without a signal, which is common inside stores.
-const VERSION = 'cupboard-app-1'; // the number must match APP in app.js; bump both on every change
-const SHELL = ['./', 'styles.css', 'app.js', 'model.js', 'db.js', 'codes.js', 'lookup.js', 'scanner.js', 'scan-worker.js', 'manifest.webmanifest', 'licenses.txt',
+const VERSION = 'cupboard-app-2'; // the number must match APP in app.js; bump both on every change
+const SHELL = ['./', 'styles.css', 'app.js', 'model.js', 'merge.js', 'db.js', 'codes.js', 'lookup.js', 'scanner.js', 'scan-worker.js', 'manifest.webmanifest', 'licenses.txt',
   'vendor/zxing/share.js', 'vendor/zxing/reader/index.js', 'vendor/zxing/reader/zxing_reader.wasm',
   'fonts/atkinson.woff2', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 

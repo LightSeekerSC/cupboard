@@ -1,22 +1,34 @@
 // Everything the app knows, and the rules for changing it. No screen or storage code here, so it can be tested on its own.
 //   products: { id, code, name, brand, size, named, lookup, place }   place = the usual place, used for new purchases
 //   cart:     { id (product), qty, at, place? }                       place only when it differs from the usual one, this time
-//   lots:     { id, product, qty, date, place }                       things bought on one day and kept in one place
+//   lots:     { id, product, qty, date, place, in, out }              things bought on one day and kept in one place
 //   places:   { id, name, order }
+// So that two phones can be merged later (merge.js), some things are kept that the screens never show:
+//   in, out:  how many each phone has put in and taken out, { phone: number }. qty is worked out from them.
+//             A lot that is used up stays, with qty 0. Otherwise the other phone would bring it back.
+//   at:       when a field was last changed by a person, { field: time }. The later change wins.
+//   gone, to: removed, and which record took over, when two phones each had their own "Fridge".
 export const STORES = ['products', 'cart', 'lots', 'places'];
 const newId = () => crypto.randomUUID();
-const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const pad = (n) => String(n).padStart(2, '0');
 export const day = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const isDay = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s));
 export const daysBetween = (from, to) => Math.round((Date.parse(to) - Date.parse(from)) / 864e5);
 
+const total = (o) => Object.values(o).reduce((n, v) => n + v, 0);
+/** Works out qty. Lists from version 1 of the app only had qty. */
+export function counted(lot) {
+  const { qty, in: put = { 0: qty }, out = {} } = lot;
+  return { ...lot, in: put, out, qty: Math.max(0, total(put) - total(out)) };
+}
+
 export class Model {
   #log = null;
   /** @param save receives [{ store, id, record }] after each change; record is undefined when it was removed */
-  constructor(save = async () => {}) { this.save = save; for (const s of STORES) this[s] = new Map(); }
-  load(data) { for (const s of STORES) this[s] = new Map((data[s] ?? []).map((r) => [r.id, r])); }
+  constructor(save = async () => {}, phone = 'this') { this.save = save; this.phone = phone; for (const s of STORES) this[s] = new Map(); }
+  load(data) { for (const s of STORES) this[s] = new Map((data[s] ?? []).map((r) => [r.id, s === 'lots' ? counted(r) : r])); }
   dump() { return Object.fromEntries(STORES.map((s) => [s, [...this[s].values()]])); }
 
   // ---------- changing things ----------
@@ -45,21 +57,34 @@ export class Model {
   #put(store, record) { this.#note(store, record.id); this[store].set(record.id, record); return record; }
   #del(store, id) { this.#note(store, id); this[store].delete(id); }
   #set(store, id, patch) { return this.#put(store, { ...this[store].get(id), ...patch }); }
+  /** A change made by a person: remembers when, always later than the change before it, even if the clock is off. */
+  #edit(store, id, patch, ...fields) {
+    const old = this[store].get(id) ?? {}, at = { ...old.at };
+    for (const f of fields) at[f] = Math.max(Date.now(), (at[f] ?? 0) + 1);
+    return this.#put(store, { ...old, ...patch, id, at });
+  }
+  #count(id, qty) {
+    const l = this.lots.get(id), side = qty > l.qty ? 'in' : 'out', by = Math.abs(qty - (side === 'in' ? total(l.in) - total(l.out) : l.qty));
+    if (qty !== l.qty) this.#put('lots', counted({ ...l, [side]: { ...l[side], [this.phone]: (l[side][this.phone] ?? 0) + by } }));
+  }
 
   // ---------- products ----------
-  product(id) { return this.products.get(id); }
+  product(id) { const p = this.products.get(id); return p?.gone ? undefined : p; }
+  known() { return [...this.products.values()].filter((p) => !p.gone); }
   /** Finds or makes the product for a barcode. */
   scanned(code, lookup = 'wait') {
-    return this.products.get(code) ?? this.act(() => this.#put('products', { id: code, code, name: '', brand: '', size: '', named: false, lookup, place: null })).value;
+    const old = this.products.get(code), fresh = { code, name: '', brand: '', size: '', named: false, lookup, place: null };
+    if (!old) return this.act(() => this.#put('products', { id: code, ...fresh })).value;
+    return old.gone ? this.act(() => this.#edit('products', code, { ...fresh, gone: false }, 'gone')).value : old;
   }
   /** Finds or makes a product without a barcode, such as loose fruit. */
   named(name) {
     name = name.trim();
-    const hits = [...this.products.values()].filter((p) => same(p.name, name));
+    const hits = this.known().filter((p) => same(p.name, name));
     return hits.find((p) => this.stock(p.id).length || this.cart.has(p.id)) ?? hits[0]
       ?? this.act(() => this.#put('products', { id: newId(), code: null, name, brand: '', size: '', named: true, lookup: 'none', place: null })).value;
   }
-  rename(id, name) { return this.act(() => { if (name.trim()) this.#set('products', id, { name: name.trim(), named: true }); }); }
+  rename(id, name) { return this.act(() => { if (name.trim()) this.#edit('products', id, { name: name.trim(), named: true }, 'name'); }); }
   /** What the product database said. A name typed by hand always wins. */
   described(id, found) {
     return this.act(() => {
@@ -68,17 +93,17 @@ export class Model {
       this.#set('products', id, found ? { lookup: 'ok', brand: found.brand, size: found.size, ...(p.named ? {} : { name: found.name }) } : { lookup: 'none' });
     });
   }
-  setUsual(id, place) { return this.act(() => { this.#set('products', id, { place }); }); }
+  setUsual(id, place) { return this.act(() => { this.#edit('products', id, { place }, 'place'); }); }
   usual(id) { return this.#real(this.product(id)?.place); }
-  forget(id) { return this.act(() => { if (!this.cart.has(id) && !this.stock(id).length) this.#del('products', id); }); }
+  forget(id) { return this.act(() => { if (!this.cart.has(id) && !this.stock(id).length) this.#edit('products', id, { gone: true, place: null }, 'gone', 'place'); }); }
   /** Drops leftovers of undone scans and typos: nothing in stock, no usual place, and no name worth keeping. */
   prune() {
     return this.act(() => {
       const used = new Set([...this.cart.keys(), ...[...this.lots.values()].map((l) => l.product)]);
-      for (const p of [...this.products.values()]) if (!used.has(p.id) && !this.#real(p.place) && !(p.code && p.name)) this.#del('products', p.id);
+      for (const p of this.known()) if (!used.has(p.id) && !this.#real(p.place) && !(p.code && p.name)) this.#del('products', p.id);
     });
   }
-  #real(place) { return this.places.has(place) ? place : null; }
+  #real(place) { const p = this.places.get(place); return p && !p.gone ? place : null; }
 
   // ---------- cart ----------
   cartLines() { return [...this.cart.values()].sort((a, b) => b.at - a.at); }
@@ -89,7 +114,7 @@ export class Model {
   placeCart(id, place, remember = true) {
     return this.act(() => {
       const { place: _, ...line } = this.cart.get(id);
-      if (remember || !this.usual(id)) { this.#set('products', id, { place }); this.#put('cart', line); } else this.#put('cart', { ...line, place });
+      if (remember || !this.usual(id)) { this.setUsual(id, place); this.#put('cart', line); } else this.#put('cart', { ...line, place });
     });
   }
   /** Done shopping: everything in the cart goes into the cupboard with this date. */
@@ -103,37 +128,45 @@ export class Model {
   }
 
   // ---------- cupboard ----------
+  /** Everything that is really there. */
+  inStock() { return [...this.lots.values()].filter((l) => l.qty > 0); }
   #stockUp(product, qty, date, place) {
-    const match = [...this.lots.values()].find((l) => l.product === product && l.date === date && this.#real(l.place) === place);
-    if (match) this.#set('lots', match.id, { qty: match.qty + qty }); else this.#put('lots', { id: newId(), product, qty, date, place });
+    const match = this.inStock().find((l) => l.product === product && l.date === date && this.#real(l.place) === place);
+    if (match) this.#count(match.id, match.qty + qty); else this.#put('lots', counted({ id: newId(), product, date, place, in: { [this.phone]: qty }, out: {} }));
   }
   /** Oldest first. */
-  stock(product) { return [...this.lots.values()].filter((l) => l.product === product).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)); }
+  stock(product) { return this.inStock().filter((l) => l.product === product).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)); }
   lotPlace(l) { return this.#real(l.place); }
   /** Takes out the oldest one, optionally only from one place. value = the lot it came from, or null if there was none. */
   takeOut(product, place) {
     return this.act(() => {
       const lot = this.stock(product).find((l) => place === undefined || this.lotPlace(l) === place);
       if (!lot) return null;
-      if (lot.qty > 1) this.#set('lots', lot.id, { qty: lot.qty - 1 }); else this.#del('lots', lot.id);
+      this.#count(lot.id, lot.qty - 1);
       return lot;
     });
   }
-  setLot(id, qty) { return this.act(() => { if (qty > 0) this.#set('lots', id, { qty }); else this.#del('lots', id); }); }
-  redate(id, date) { return this.act(() => { const l = this.lots.get(id); if (!isDay(date) || date === l.date) return; this.#del('lots', id); this.#stockUp(l.product, l.qty, date, this.lotPlace(l)); }); }
+  setLot(id, qty) { return this.act(() => this.#count(id, Math.max(0, qty))); }
+  redate(id, date) { return this.act(() => { const l = this.lots.get(id); if (isDay(date) && date !== l.date) this.#shift(l, l.qty, { date }, 'date'); }); }
+  /** Changes the day or place of some of a lot. A whole lot stays its own lot, even next to one just like it: if two phones
+   *  both poured it into another one before they were merged, it would count twice. The shelves show such lots as one. */
+  #shift(l, n, patch, field) {
+    const to = { date: l.date, place: this.lotPlace(l), ...patch };
+    if (n >= l.qty) return this.#edit('lots', l.id, patch, field);
+    this.#count(l.id, l.qty - n); this.#stockUp(l.product, n, to.date, to.place);
+  }
   moveLot(id, n, place, remember = true) {
     return this.act(() => {
       const l = this.lots.get(id);
-      if (remember || !this.usual(l.product)) this.#set('products', l.product, { place });
+      if (remember || !this.usual(l.product)) this.setUsual(l.product, place);
       if (this.lotPlace(l) === place) return;
-      if (n < l.qty) this.#set('lots', id, { qty: l.qty - n }); else this.#del('lots', id);
-      this.#stockUp(l.product, Math.min(n, l.qty), l.date, place);
+      this.#shift(l, Math.min(n, l.qty), { place }, 'place');
     });
   }
 
   // ---------- places ----------
-  placeList() { return [...this.places.values()].sort((a, b) => a.order - b.order); }
-  placeName(id) { return this.places.get(id)?.name ?? null; }
+  placeList() { return [...this.places.values()].filter((p) => !p.gone).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)); }
+  placeName(id) { return this.places.get(this.#real(id))?.name ?? null; }
   addPlace(name) {
     return this.act(() => {
       const old = this.placeList().find((p) => same(p.name, name));
@@ -144,25 +177,25 @@ export class Model {
   renamePlace(id, name) {
     return this.act(() => {
       if (!name.trim() || this.placeList().some((p) => p.id !== id && same(p.name, name))) return false;
-      this.#set('places', id, { name: name.trim() }); return true;
+      this.#edit('places', id, { name: name.trim() }, 'name'); return true;
     });
   }
   shiftPlace(id, by) {
     return this.act(() => {
       const list = this.placeList(), i = list.findIndex((p) => p.id === id), [p] = list.splice(i, 1);
       list.splice(Math.max(0, i + by), 0, p);
-      list.forEach((q, order) => { if (q.order !== order) this.#set('places', q.id, { order }); });
+      list.forEach((q, order) => { if (q.order !== order) this.#edit('places', q.id, { order }, 'order'); });
     });
   }
   /** Its things stay in the cupboard, without a place. */
-  removePlace(id) { return this.act(() => this.#del('places', id)); }
+  removePlace(id) { return this.act(() => { this.#edit('places', id, { gone: true }, 'gone'); }); }
 
   // ---------- looking ----------
   matches(p, query) { const text = `${p.name} ${p.brand} ${p.size} ${p.code ?? ''}`.toLowerCase(); return query.toLowerCase().split(/\s+/).every((w) => text.includes(w)); }
   /** @returns [{ place, rows: [{ product, lots, qty }] }] in the order of the places; things without a place come first */
   shelves({ query = '', place, sort = 'oldest' } = {}) {
     const groups = new Map([null, ...this.placeList().map((p) => p.id)].map((id) => [id, new Map()]));
-    for (const l of this.lots.values()) {
+    for (const l of this.inStock()) {
       const at = this.lotPlace(l), product = this.product(l.product);
       if (!product || (place !== undefined && at !== place) || !this.matches(product, query)) continue;
       const rows = groups.get(at);
@@ -171,22 +204,14 @@ export class Model {
     }
     const byName = (a, b) => (a.product.name || '~').localeCompare(b.product.name || '~');
     return [...groups].filter(([, rows]) => rows.size).map(([id, rows]) => {
-      for (const r of rows.values()) r.lots.sort((a, b) => a.date.localeCompare(b.date));
+      for (const r of rows.values()) { // one line per day, also when two phones each had some
+        const days = new Map(); for (const l of r.lots) days.set(l.date, (days.get(l.date) ?? 0) + l.qty);
+        r.lots = [...days].map(([date, qty]) => ({ date, qty })).sort((a, b) => a.date.localeCompare(b.date));
+      }
       return { place: id, rows: [...rows.values()].sort((a, b) => (sort === 'oldest' && a.lots[0].date.localeCompare(b.lots[0].date)) || byName(a, b)) };
     });
   }
   /** Known things that are not in the cupboard right now. */
-  usedUp(query) { return [...this.products.values()].filter((p) => p.name && this.matches(p, query) && !this.stock(p.id).length).sort((a, b) => a.name.localeCompare(b.name)); }
+  usedUp(query) { return this.known().filter((p) => p.name && this.matches(p, query) && !this.stock(p.id).length).sort((a, b) => a.name.localeCompare(b.name)); }
 }
 
-/** Checks a backup file before it replaces anything. Throws if it is not one, or is damaged. */
-export function readBackup(text) {
-  const { app, data } = JSON.parse(text), str = (v) => typeof v === 'string', count = (v) => Number.isInteger(v) && v > 0;
-  if (app !== 'cupboard' || !STORES.every((s) => Array.isArray(data?.[s]) && data[s].every((r) => str(r?.id)))) throw new Error('Not a Cupboard backup');
-  const known = new Set(data.products.map((p) => p.id));
-  const ok = data.products.every((p) => str(p.name) && str(p.brand) && str(p.size) && (p.code === null || str(p.code)))
-    && data.cart.every((l) => known.has(l.id) && count(l.qty)) && data.lots.every((l) => known.has(l.product) && count(l.qty) && isDay(l.date))
-    && data.places.every((p) => str(p.name) && Number.isFinite(p.order));
-  if (!ok) throw new Error('Damaged backup');
-  return data;
-}

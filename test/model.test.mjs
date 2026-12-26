@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { Model, day, daysBetween, readBackup } from '../app/model.js';
+import { Model, day, daysBetween } from '../app/model.js'; import { readBackup } from '../app/merge.js';
 import { parse } from '../app/lookup.js';
 const make = () => {
   const disk = new Map();
@@ -44,17 +44,17 @@ test('taking out can be limited to one place', () => {
   m.addToCart(milk); m.placeCart(milk, garage); m.putAway('2026-12-01'); m.addToCart(milk); m.placeCart(milk, fridge); m.putAway('2026-12-05');
   assert.equal(m.takeOut(milk, fridge).value.date, '2026-12-05'); assert.equal(m.stock(milk)[0].place, garage);
 });
-test('moving some, then merging back', () => {
+test('moving some, then back', () => {
   const { m, fridge, garage, milk } = make();
   m.addToCart(milk, 3); m.placeCart(milk, fridge); m.putAway('2026-12-01');
   m.moveLot(m.stock(milk)[0].id, 1, garage, false);
   assert.deepEqual(m.stock(milk).map((l) => [l.place, l.qty]).sort((a, b) => a[1] - b[1]), [[garage, 1], [fridge, 2]]); assert.equal(m.usual(milk), fridge);
-  m.moveLot(m.stock(milk).find((l) => l.place === garage).id, 1, fridge); assert.equal(m.stock(milk).length, 1); assert.equal(m.stock(milk)[0].qty, 3);
+  m.moveLot(m.stock(milk).find((l) => l.place === garage).id, 1, fridge); assert.deepEqual(m.shelves()[0].rows[0].lots, [{ date: '2026-12-01', qty: 3 }]);
 });
-test('changing a date merges with the same day', () => {
+test('changing a date shows as one with the same day', () => {
   const { m, milk } = make();
   m.addToCart(milk); m.putAway('2026-12-01'); m.addToCart(milk); m.putAway('2026-12-02');
-  m.redate(m.stock(milk)[0].id, '2026-12-02'); assert.deepEqual(m.stock(milk).map((l) => l.qty), [2]);
+  m.redate(m.stock(milk)[0].id, '2026-12-02'); assert.deepEqual(m.shelves()[0].rows[0].lots, [{ date: '2026-12-02', qty: 2 }]);
   m.redate(m.stock(milk)[0].id, ''); assert.equal(m.stock(milk)[0].date, '2026-12-02');
 });
 test('undoing "put away" refills the cart but keeps a name that arrived since', () => {
@@ -98,8 +98,8 @@ test('pruning drops only leftovers', () => {
 });
 test('backups: round trip, and bad files are refused', () => {
   const { m, milk } = make(); m.addToCart(milk); m.putAway('2026-12-01');
-  const text = JSON.stringify({ app: 'cupboard', data: m.dump() }), n = new Model(); n.load(readBackup(text)); assert.deepEqual(n.dump(), m.dump());
-  for (const bad of ['x', '{}', '{"app":"cupboard"}', text.replace('"qty":1', '"qty":"1"'), text.replace('2026-12-01', 'soon')]) assert.throws(() => readBackup(bad));
+  const text = JSON.stringify({ app: 'cupboard', data: m.dump() }), n = new Model(); n.load(readBackup(text).data); assert.deepEqual(n.dump(), m.dump());
+  for (const bad of ['x', '{}', '{"app":"cupboard"}', text.replace('"this":1', '"this":"1"'), text.replace('2026-12-01', 'soon')]) assert.throws(() => readBackup(bad));
 });
 test('days', () => { assert.equal(day(new Date(2026, 0, 5, 23, 59)), '2026-01-05'); assert.equal(daysBetween('2026-03-07', '2026-03-09'), 2); });
 test('product database answers', () => {
