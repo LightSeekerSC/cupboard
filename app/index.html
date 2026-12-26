@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cupboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Scan groceries into a cart, then keep track of what is in your cupboard, where it is and when you bought it.">
+<meta name="theme-color" content="#3a1548">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cupboard">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1 id="title">Cart</h1>
+  <button id="open-settings" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.9 5.1L10.1 2.4L13.9 2.4L14.1 5.1L15.4 5.6L17.5 3.9L20.1 6.5L18.4 8.6L18.9 9.9L21.6 10.1L21.6 13.9L18.9 14.1L18.4 15.4L20.1 17.5L17.5 20.1L15.4 18.4L14.1 18.9L13.9 21.6L10.1 21.6L9.9 18.9L8.6 18.4L6.5 20.1L3.9 17.5L5.6 15.4L5.1 14.1L2.4 13.9L2.4 10.1L5.1 9.9L5.6 8.6L3.9 6.5L6.5 3.9L8.6 5.6Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+</header>
+<button id="update-strip" class="strip" hidden>Update ready. Tap to install</button>
+<button id="install-strip" class="strip" hidden>Install Cupboard on this phone</button>
+<p id="notice" role="status" hidden></p>
+
+<main id="cart-view">
+  <div class="tools"><button id="add-typed" class="wide">Add without scanning</button></div>
+  <ul id="cart-list" class="list"></ul>
+  <section id="cart-empty" class="empty" hidden>
+    <h2>Your cart is empty</h2>
+    <p>Tap Scan and point the camera at a barcode. Each thing you scan lands here.</p>
+    <p>Already have food at home? Scan it in the same way, then put it all away with today’s date.</p>
+  </section>
+</main>
+<div id="done-bar" hidden><button id="done" class="main"></button></div>
+
+<main id="cupboard-view" hidden>
+  <div class="tools"><input id="search" type="search" placeholder="Search" aria-label="Search the cupboard" autocomplete="off" enterkeyhint="search">
+    <select id="sort" aria-label="Order"><option value="oldest">Oldest first</option><option value="name">By name</option></select></div>
+  <div id="filters"><div id="filter" role="group" aria-label="Show one place"></div><button id="edit-places">Edit places</button></div>
+  <div id="shelves"></div>
+  <section id="cupboard-empty" class="empty" hidden><h2></h2><p></p></section>
+</main>
+
+<nav id="tabs" aria-label="Main">
+  <button id="tab-cart"><span>Cart</span><b id="cart-count" hidden></b></button>
+  <button id="scan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v14M6.5 5v14M9 5v14M13 5v14M15.5 5v14M18 5v14M21 5v14"/></svg><span></span></button>
+  <button id="tab-cupboard"><span>Cupboard</span></button>
+</nav>
+<div id="toast" role="status" hidden><span></span><button type="button">Undo</button></div>
+
+<dialog id="scanner" aria-label="Barcode scanner">
+  <video id="video" playsinline muted></video>
+  <div id="scan-top">
+    <div id="mode" role="group" aria-label="What a scan does"><button data-mode="add">Add to cart</button><button data-mode="take">Take out</button></div>
+    <button id="scan-close" class="main">Done</button>
+  </div>
+  <div id="frame" aria-hidden="true"></div>
+  <p id="scan-problem" role="alert" hidden></p>
+  <div id="scan-bottom">
+    <div id="scan-tools"><button id="torch" aria-pressed="false" hidden>Light</button><button id="lens" hidden>Switch camera</button><button id="scan-typed">No barcode?</button></div>
+    <div id="result" aria-live="polite"></div>
+  </div>
+</dialog>
+
+<dialog id="typed"><form method="dialog">
+  <h2 id="typed-title"></h2>
+  <label for="typed-text" id="typed-label"></label>
+  <input id="typed-text" autocomplete="off" autocapitalize="words" maxlength="80" list="known" enterkeyhint="done">
+  <datalist id="known"></datalist>
+  <p id="typed-error" class="error" role="alert" hidden></p>
+  <div class="row"><button type="button" class="plain" data-close>Cancel</button><button id="typed-ok" class="main"></button></div>
+</form></dialog>
+
+<dialog id="finish"><form method="dialog">
+  <h2 id="finish-title"></h2>
+  <label for="finish-date">Date</label>
+  <input id="finish-date" type="date" required>
+  <div id="finish-places"></div>
+  <div class="row"><button type="button" class="plain" data-close>Not yet</button><button id="finish-ok" class="main">Put away</button></div>
+</form></dialog>
+
+<dialog id="item"><div class="sheet">
+  <label for="item-name">Name</label>
+  <input id="item-name" autocomplete="off" autocapitalize="words" maxlength="80">
+  <p id="item-sub" class="fine"></p>
+  <div class="field"><div><b>Usual place</b><small>Where new ones go when you buy it again</small></div><button id="item-usual" type="button" class="place"></button></div>
+  <div id="item-lots"></div>
+  <div class="row"><button type="button" id="item-forget" class="plain danger" hidden>Forget this item</button><button type="button" id="item-buy" class="wide">Add to cart</button><button type="button" class="main" data-close>Done</button></div>
+</div></dialog>
+
+<dialog id="picker"><form method="dialog">
+  <h2 id="picker-title"></h2>
+  <div id="picker-many" class="field"><b>How many</b><div id="picker-qty"></div></div>
+  <div id="picker-places" class="chips"></div>
+  <label id="picker-remember"><input type="checkbox" checked><span>Put it here next time too</span></label>
+  <div class="inline"><input id="picker-new" aria-label="New place" placeholder="New place, such as Pantry" autocomplete="off" autocapitalize="words" maxlength="30"><button id="picker-add" type="submit" class="wide">Add</button></div>
+  <div class="row"><button type="button" class="plain" data-close>Cancel</button></div>
+</form></dialog>
+
+<dialog id="places"><form method="dialog">
+  <h2>Places</h2>
+  <ul id="place-list" class="list"></ul>
+  <div class="inline"><input id="place-new" aria-label="New place" placeholder="New place, such as Pantry" autocomplete="off" autocapitalize="words" maxlength="30"><button id="place-add" type="submit" class="wide">Add</button></div>
+  <p class="fine">If you remove a place, the things in it stay in your cupboard under “No place yet”.</p>
+  <div class="row"><button type="button" class="main" data-close>Done</button></div>
+</form></dialog>
+
+<dialog id="settings"><div class="sheet">
+  <h2>Settings</h2>
+  <div id="about" class="field"><span id="version" role="status"></span><button id="update" type="button" class="plain" hidden>Check for updates</button></div>
+  <div class="field"><b>Places</b><button id="open-places" type="button" class="wide">Edit places</button></div>
+  <div id="text-size" class="field" role="group" aria-label="Text size"><b>Text size</b><div class="qty"><button type="button" aria-label="Smaller text">A−</button><output></output><button type="button" aria-label="Larger text">A+</button></div></div>
+  <label class="field" for="beep"><b>Beep when something is scanned</b><input id="beep" type="checkbox"></label>
+  <h3>Backup</h3>
+  <p class="fine">Your cart and cupboard are kept only on this device. Save a backup now and then, or to move to a new phone.</p>
+  <div class="inline"><button id="backup" type="button" class="wide">Save backup</button><button id="restore" type="button" class="wide">Restore backup</button></div>
+  <input id="restore-file" type="file" accept=".json,application/json" hidden>
+  <details class="fine"><summary>Credits and privacy</summary>
+    <p>Names of new products come from <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a>, a free database anyone can add to (<a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License</a>). Only the barcode number is sent there. The camera picture never leaves this device.</p>
+    <p>Barcode reader: <a href="https://github.com/Sec-ant/zxing-wasm" target="_blank" rel="noopener">zxing-wasm</a>, MIT, and <a href="https://github.com/zxing-cpp/zxing-cpp" target="_blank" rel="noopener">zxing-cpp</a>, Apache 2.0. Typeface: <a href="https://github.com/googlefonts/atkinson-hyperlegible-next" target="_blank" rel="noopener">Atkinson Hyperlegible Next</a>, SIL Open Font License. <a href="licenses.txt" target="_blank">Full license texts</a></p>
+  </details>
+  <div class="row"><button type="button" class="main" data-close>Done</button></div>
+</div></dialog>
+
+<dialog id="install-help"><div class="sheet">
+  <h2>Install Cupboard</h2>
+  <ol id="install-steps"></ol>
+  <p id="install-note" class="fine"></p>
+  <button id="install-now" class="main" hidden>Install now</button>
+  <button type="button" class="plain" data-close>Close</button>
+</div></dialog>
+<script type="module" src="app.js"></script>
+<noscript>Cupboard needs JavaScript.</noscript>
+</body>
+</html>

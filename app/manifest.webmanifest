@@ -1,0 +1,14 @@
+{
+  "name": "Cupboard",
+  "short_name": "Cupboard",
+  "description": "Scan groceries into a cart, then keep track of what you have, where it is and when you bought it.",
+  "id": "./", "start_url": "./", "scope": "./",
+  "display": "standalone",
+  "background_color": "#3a1548", "theme_color": "#3a1548",
+  "categories": ["shopping", "food", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
